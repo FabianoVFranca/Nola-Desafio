@@ -1,0 +1,133 @@
+services:
+  # ---------------------------------------------------
+  # SERVIÇO 1: O BANCO DE DADOS (PostgreSQL)
+  # ---------------------------------------------------
+  postgres:
+    image: postgres:15
+    container_name: godlevel-db
+    environment:
+      POSTGRES_DB: challenge_db
+      POSTGRES_USER: challenge
+      POSTGRES_PASSWORD: challenge_2024
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema/database-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U challenge -d challenge_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------
+  # SERVIÇO 2: O CACHE (Redis)
+  # ---------------------------------------------------
+  cache:
+    image: redis:7-alpine
+    container_name: godlevel-cache
+
+  # ---------------------------------------------------
+  # SERVIÇO 3: A API (FastAPI/Python)
+  # ---------------------------------------------------
+  backend:
+    container_name: godlevel-api
+    build:
+      context: . # <<< Alterado para a RAIZ (onde o main.py e scheduler.py agora vivem)
+      dockerfile: docker/Dockerfile.backend # <<< Nome do novo Dockerfile
+    ports:
+      - "8000:8000"
+    # O entry point (main.py) está na RAIZ, mas o código-fonte está na subpasta 'backend'
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      # Monta a RAIZ do projeto para /app (para que main.py e scheduler.py sejam visíveis)
+      - .:/app 
+      # Os testes e a configuração global também estão acessíveis
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cache:
+        condition: service_started
+    environment:
+      DATABASE_URL: "postgresql://challenge:challenge_2024@postgres:5432/challenge_db"
+      REDIS_URL: "redis://cache:6379"
+
+  # ---------------------------------------------------
+  # SERVIÇO 4: O AGENDADOR (Python/APScheduler)
+  # ---------------------------------------------------
+  scheduler:
+    container_name: godlevel-scheduler
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    # O comando aponta para o ficheiro scheduler.py que está na RAIZ
+    command: python scheduler.py 
+    volumes:
+      - .:/app 
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cache:
+        condition: service_started
+    environment:
+      DATABASE_URL: "postgresql://challenge:challenge_2024@postgres:5432/challenge_db"
+      REDIS_URL: "redis://cache:6379"
+
+  # ---------------------------------------------------
+  # FERRAMENTA 1: GERADOR DE DADOS
+  # ---------------------------------------------------
+  data-generator:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile # Assume que o Dockerfile raiz é para o gerador
+    container_name: godlevel-data-gen
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://challenge:challenge_2024@postgres:5432/challenge_db
+    command: >
+      sh -c "
+        echo 'Waiting for database to be ready...' &&
+        sleep 5 &&
+        echo 'Generating challenge data...' &&
+        python scripts/generate_data.py --db-url postgresql://challenge:challenge_2024@postgres:5432/challenge_db
+      "
+    profiles:
+      - setup
+
+  # ---------------------------------------------------
+  # SERVIÇO 5: O FRONTEND (React + Nginx)
+  # ---------------------------------------------------
+  frontend:
+    container_name: godlevel-frontend
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    environment:
+      - VITE_API_URL=http://localhost:8000
+
+  # ---------------------------------------------------
+  # FERRAMENTA 1: PGADMIN (opcional)
+  # ---------------------------------------------------
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: godlevel-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@godlevel.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    profiles:
+      - tools
+
+volumes:
+  postgres_data:
+    driver: local

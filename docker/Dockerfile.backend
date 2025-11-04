@@ -1,0 +1,22 @@
+# Dockerfile.backend
+
+FROM python:3.11-slim
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y \
+    postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# COPIA DA RAIZ DO PROJETO
+COPY requirements.txt .
+COPY dev-requirements.txt . 
+
+# INSTALA AS DEPENDÊNCIAS
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir -r dev-requirements.txt
+
+# COPIA TODO O CÓDIGO DA APLICAÇÃO (incluindo main.py, scheduler.py, e a pasta backend/)
+# O '.' aqui representa a raiz do projeto (nola-god-level/)
+COPY . . 
+
+EXPOSE 8000

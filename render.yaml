@@ -1,0 +1,47 @@
+services:
+  - type: web
+    name: nola-backend
+    env: docker
+    dockerfilePath: docker/Dockerfile.backend
+    dockerContext: .
+    plan: starter
+    region: oregon
+    buildCommand: ""
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: ENVIRONMENT
+        value: production
+      - key: PORT
+        value: 10000
+
+  - type: pspg
+    name: nola-db
+    plan: starter
+    region: oregon
+    databaseName: challenge_db
+    databaseUser: challenge
+    postgresMajorVersion: 15
+
+  - type: redis
+    name: nola-redis
+    plan: starter
+    region: oregon
+    maxmemoryPolicy: allkeys-lru
+
+  - type: web
+    name: nola-frontend
+    env: static
+    buildCommand: cd frontend && npm install && npm run build
+    staticPublishPath: frontend/dist
+    envVars:
+      - key: VITE_API_URL
+        fromService:
+          type: web
+          name: nola-backend
+          property: host
+
